@@ -327,33 +327,58 @@ async fn show_file_panel(
     path: &Path,
 ) -> ResponseResult<()> {
     let path = canonical_dir(path).unwrap_or_else(|| path.to_path_buf());
+    let (text, rows) = file_panel_content(store, &path);
+    bot.edit_message_text(chat_id, msg_id, text)
+        .reply_markup(InlineKeyboardMarkup::new(rows))
+        .await?;
+    Ok(())
+}
+
+/// Photo sent together with its action panel (single message).
+async fn show_photo_panel(
+    bot: &Bot,
+    store: &CallbackStore,
+    chat_id: ChatId,
+    path: &Path,
+) -> ResponseResult<()> {
+    let path = canonical_dir(path).unwrap_or_else(|| path.to_path_buf());
+    let (text, rows) = file_panel_content(store, &path);
+    bot.send_photo(chat_id, InputFile::file(&path))
+        .caption(text)
+        .reply_markup(InlineKeyboardMarkup::new(rows))
+        .await?;
+    Ok(())
+}
+
+/// Build the caption text and action buttons for a file panel.
+fn file_panel_content(
+    store: &CallbackStore,
+    path: &Path,
+) -> (String, Vec<Vec<InlineKeyboardButton>>) {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_string());
-    let size = std::fs::metadata(&path)
+    let size = std::fs::metadata(path)
         .map(|m| human_size(m.len()))
         .unwrap_or_else(|_| "?".to_string());
     let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
 
     let mut rows: Vec<Vec<InlineKeyboardButton>> = Vec::new();
-    if is_text_file(&path) {
+    if is_text_file(path) {
         rows.push(vec![
-            btn("👁 Open", format!("open:{}", store.put(&path))),
-            btn("⬇️ Download", format!("dl:{}", store.put(&path))),
+            btn("👁 Open", format!("open:{}", store.put(path))),
+            btn("⬇️ Download", format!("dl:{}", store.put(path))),
         ]);
     } else {
-        rows.push(vec![btn("⬇️ Download", format!("dl:{}", store.put(&path)))]);
+        rows.push(vec![btn("⬇️ Download", format!("dl:{}", store.put(path)))]);
     }
-    rows.push(vec![btn("✏️ Rename", format!("rn:{}", store.put(&path)))]);
-    rows.push(vec![btn("🗑 Delete", format!("rm:{}", store.put(&path)))]);
+    rows.push(vec![btn("✏️ Rename", format!("rn:{}", store.put(path)))]);
+    rows.push(vec![btn("🗑 Delete", format!("rm:{}", store.put(path)))]);
     rows.push(vec![btn("🔙 Back", format!("nav:{}", store.put(&parent)))]);
 
     let text = format!("📄 {name}\nSize: {size}\n`{}`", path.display());
-    bot.edit_message_text(chat_id, msg_id, text)
-        .reply_markup(InlineKeyboardMarkup::new(rows))
-        .await?;
-    Ok(())
+    (text, rows)
 }
 
 /// True for image files (jpg, png, gif, webp, bmp).
@@ -680,10 +705,10 @@ async fn handle_callback(
             match store.get(arg) {
                 Some(path) => {
                     if is_image_file(&path) {
-                        let input = InputFile::file(&path);
-                        bot.send_photo(chat_id, input).await?;
+                        show_photo_panel(&bot, &store, chat_id, &path).await?;
+                    } else {
+                        show_file_panel(&bot, &store, chat_id, msg_id, &path).await?;
                     }
-                    show_file_panel(&bot, &store, chat_id, msg_id, &path).await?;
                 }
                 None => {
                     bot.answer_callback_query(q.id).text("expired, use /ls").await?;
