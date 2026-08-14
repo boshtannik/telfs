@@ -419,6 +419,34 @@ fn is_text_file(path: &Path) -> bool {
     }
 }
 
+/// File name used when sending a document. For text files with a non-standard
+/// extension (toml, yaml, ini, …) appends `.txt` so the phone's text editor can
+/// open them as plain text.
+fn send_file_name(path: &Path) -> String {
+    let fallback = || {
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string())
+    };
+    if !is_text_file(path) {
+        return fallback();
+    }
+    const SAFE_EXT: &[&str] = &[
+        "txt", "md", "markdown", "log", "json", "csv", "tsv", "xml", "html", "htm", "css", "js",
+        "py", "sh",
+    ];
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if SAFE_EXT.contains(&ext.to_ascii_lowercase().as_str()) => fallback(),
+        _ => {
+            let stem = path
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file".to_string());
+            format!("{stem}.txt")
+        }
+    }
+}
+
 /// Confirm-then-delete: first tap asks "really?", second tap deletes.
 async fn show_delete_confirm(
     bot: &Bot,
@@ -528,10 +556,7 @@ async fn handle_command(
             let target = state.resolve(Some(&path)).await;
             match std::fs::metadata(&target) {
                 Ok(m) if m.is_file() => {
-                    let name = target
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "file".to_string());
+                    let name = send_file_name(&target);
                     let input = InputFile::file(&target).file_name(name);
                     bot.send_document(msg.chat.id, input).await?;
                 }
@@ -723,10 +748,7 @@ async fn handle_callback(
                     bot.answer_callback_query(q.id).text(toast).await?;
                     match std::fs::metadata(&path) {
                         Ok(m) if m.is_file() => {
-                            let name = path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| "file".to_string());
+                            let name = send_file_name(&path);
                             let input = InputFile::file(&path).file_name(name);
                             bot.send_document(chat_id, input).await?;
                         }
