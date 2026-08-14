@@ -750,7 +750,11 @@ async fn handle_callback(
                         Ok(m) if m.is_file() => {
                             let name = send_file_name(&path);
                             let input = InputFile::file(&path).file_name(name);
-                            bot.send_document(chat_id, input).await?;
+                            let (text, rows) = file_panel_content(&store, &path);
+                            bot.send_document(chat_id, input)
+                                .caption(text)
+                                .reply_markup(InlineKeyboardMarkup::new(rows))
+                                .await?;
                         }
                         Ok(_) => {
                             bot.send_message(chat_id, format!("❌ not a file: {}", path.display()))
